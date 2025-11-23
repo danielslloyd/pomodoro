@@ -148,12 +148,13 @@
         }
 
         .time-slot {
-            height: 60px;
+            height: 30px;
             border-bottom: 1px solid #e9ecef;
             position: relative;
         }
 
         .time-slot.half {
+            height: 30px;
             border-bottom: 1px dashed #dee2e6;
         }
 
@@ -295,6 +296,73 @@
         /* Drop zones */
         .time-slot.drop-target {
             background: rgba(102, 126, 234, 0.1);
+        }
+
+        /* Hover preview for new tasks */
+        .time-slot-content:hover::after {
+            content: '+ Click to create task';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(102, 126, 234, 0.15);
+            color: #667eea;
+            padding: 8px 16px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 500;
+            pointer-events: none;
+            white-space: nowrap;
+            border: 2px dashed #667eea;
+        }
+
+        .time-slot-content.has-task:hover::after {
+            display: none;
+        }
+
+        /* Inline task creation form */
+        .inline-task-form {
+            position: absolute;
+            background: white;
+            border: 2px solid #667eea;
+            border-radius: 8px;
+            padding: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            z-index: 200;
+            min-width: 250px;
+        }
+
+        .inline-task-form input {
+            width: 100%;
+            padding: 8px 12px;
+            border: 2px solid #e9ecef;
+            border-radius: 6px;
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+
+        .inline-task-form input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .inline-task-form-buttons {
+            display: flex;
+            gap: 8px;
+        }
+
+        .inline-task-form-buttons button {
+            flex: 1;
+            padding: 8px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 500;
+            transition: opacity 0.2s;
+        }
+
+        .inline-task-form-buttons button:hover {
+            opacity: 0.8;
         }
 
         /* Settings Modal */
@@ -803,8 +871,20 @@
             timeGrid.querySelectorAll('.planned-task').forEach(el => el.remove());
 
             state.plannedTasks.forEach(planned => {
-                const task = state.tasks.find(t => t.id === planned.taskId);
-                if (!task) return;
+                // Use embedded task data if available, otherwise look up from tasks list
+                let task;
+                if (planned.name && planned.duration) {
+                    // Task data is embedded in planned task
+                    task = {
+                        id: planned.taskId,
+                        name: planned.name,
+                        duration: planned.duration
+                    };
+                } else {
+                    // Legacy format: look up from tasks list
+                    task = state.tasks.find(t => t.id === planned.taskId);
+                    if (!task) return;
+                }
 
                 const taskEl = document.createElement('div');
                 taskEl.className = 'planned-task' + (planned.locked ? ' locked' : '');
@@ -835,6 +915,12 @@
                 taskEl.style.top = topPosition + 'px';
                 taskEl.style.height = height + 'px';
 
+                // Mark slot content as having a task (to hide hover preview)
+                const slotContent = taskEl.parentElement;
+                if (slotContent) {
+                    slotContent.classList.add('has-task');
+                }
+
                 // Event listeners
                 taskEl.querySelector('.lock-btn').addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -845,8 +931,21 @@
 
                 taskEl.querySelector('.remove-btn').addEventListener('click', (e) => {
                     e.stopPropagation();
+
+                    // Add task back to the list before removing from planner
+                    // Only add if it's not already in the list
+                    const existingTask = state.tasks.find(t => t.id === task.id);
+                    if (!existingTask) {
+                        state.tasks.push({
+                            id: task.id,
+                            name: task.name,
+                            duration: task.duration
+                        });
+                    }
+
                     state.plannedTasks = state.plannedTasks.filter(p => p.id !== planned.id);
                     saveSettings();
+                    renderTasks();
                     renderPlanner();
                 });
 
@@ -935,6 +1034,98 @@
                     movePlannedTask(data.plannedId, targetTime);
                 }
             });
+
+            // Add click handler for creating tasks inline
+            const content = slotEl.querySelector('.time-slot-content');
+            if (content) {
+                content.addEventListener('click', (e) => {
+                    // Don't trigger if clicking on a planned task or existing form
+                    if (e.target.closest('.planned-task') || e.target.closest('.inline-task-form')) {
+                        return;
+                    }
+
+                    const targetTime = parseInt(slotEl.dataset.time);
+                    showInlineTaskForm(content, targetTime);
+                });
+            }
+        }
+
+        function showInlineTaskForm(container, startTime) {
+            // Remove any existing inline forms
+            document.querySelectorAll('.inline-task-form').forEach(form => form.remove());
+
+            const form = document.createElement('div');
+            form.className = 'inline-task-form';
+            form.innerHTML = `
+                <input type="text" class="inline-task-name" placeholder="Task name" autofocus>
+                <input type="number" class="inline-task-duration" placeholder="Duration (minutes)" min="30" step="30" value="30">
+                <div class="inline-task-form-buttons">
+                    <button class="btn-save">Create</button>
+                    <button class="btn-cancel">Cancel</button>
+                </div>
+            `;
+
+            // Position the form
+            const topPosition = calculateTopPosition(startTime);
+            form.style.top = topPosition + 'px';
+            form.style.left = '10px';
+            form.style.right = '10px';
+
+            container.appendChild(form);
+
+            // Focus the name input
+            const nameInput = form.querySelector('.inline-task-name');
+            nameInput.focus();
+
+            // Handle save
+            form.querySelector('.btn-save').addEventListener('click', () => {
+                const name = nameInput.value.trim();
+                const duration = parseInt(form.querySelector('.inline-task-duration').value) || 30;
+
+                if (name) {
+                    createPlannedTaskDirectly(name, duration, startTime);
+                }
+                form.remove();
+            });
+
+            // Handle cancel
+            form.querySelector('.btn-cancel').addEventListener('click', () => {
+                form.remove();
+            });
+
+            // Handle Enter key
+            nameInput.addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') {
+                    form.querySelector('.btn-save').click();
+                }
+            });
+
+            // Handle Escape key
+            form.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    form.remove();
+                }
+            });
+        }
+
+        function createPlannedTaskDirectly(name, duration, startTime) {
+            // Adjust for conflicts with unlocked tasks
+            const adjustedStartTime = findAvailableSlot(startTime, duration);
+
+            // Create the planned task with embedded task data
+            const planned = {
+                id: Date.now(),
+                taskId: state.nextTaskId++,
+                name: name,
+                duration: duration,
+                startTime: adjustedStartTime,
+                locked: false
+            };
+
+            state.plannedTasks.push(planned);
+
+            saveSettings();
+            renderPlanner();
         }
 
         function addPlannedTask(taskId, startTime) {
@@ -944,15 +1135,23 @@
             // Adjust for conflicts with unlocked tasks
             const adjustedStartTime = findAvailableSlot(startTime, task.duration);
 
+            // Store task data directly in planned task
             const planned = {
                 id: Date.now(),
                 taskId: taskId,
+                name: task.name,
+                duration: task.duration,
                 startTime: adjustedStartTime,
                 locked: false
             };
 
             state.plannedTasks.push(planned);
+
+            // Remove task from the list after adding to planner
+            state.tasks = state.tasks.filter(t => t.id !== taskId);
+
             saveSettings();
+            renderTasks();
             renderPlanner();
         }
 
@@ -960,14 +1159,15 @@
             const planned = state.plannedTasks.find(p => p.id === plannedId);
             if (!planned || planned.locked) return;
 
-            const task = state.tasks.find(t => t.id === planned.taskId);
-            if (!task) return;
+            // Get task duration from embedded data or lookup
+            const duration = planned.duration || state.tasks.find(t => t.id === planned.taskId)?.duration;
+            if (!duration) return;
 
             // Remove this task temporarily
             const tempTasks = state.plannedTasks.filter(p => p.id !== plannedId);
 
             // Find available slot considering other tasks
-            const adjustedStartTime = findAvailableSlot(targetTime, task.duration, tempTasks);
+            const adjustedStartTime = findAvailableSlot(targetTime, duration, tempTasks);
 
             planned.startTime = adjustedStartTime;
             saveSettings();
@@ -978,14 +1178,19 @@
             // Round to nearest 30-minute increment
             const roundedTime = Math.round(requestedTime / 30) * 30;
 
+            // Helper to get task duration
+            const getTaskDuration = (p) => {
+                return p.duration || state.tasks.find(t => t.id === p.taskId)?.duration || 0;
+            };
+
             // Check if this slot conflicts with any locked tasks or calendar events
             const conflicts = plannedTasks.filter(p => {
                 if (!p.locked) return false;
 
-                const task = state.tasks.find(t => t.id === p.taskId);
-                if (!task) return false;
+                const taskDuration = getTaskDuration(p);
+                if (!taskDuration) return false;
 
-                const pEnd = p.startTime + task.duration;
+                const pEnd = p.startTime + taskDuration;
                 const reqEnd = roundedTime + duration;
 
                 return !(reqEnd <= p.startTime || roundedTime >= pEnd);
@@ -1004,9 +1209,9 @@
             while (testTime + duration <= maxTime) {
                 const hasConflict = plannedTasks.some(p => {
                     if (!p.locked) return false;
-                    const task = state.tasks.find(t => t.id === p.taskId);
-                    if (!task) return false;
-                    const pEnd = p.startTime + task.duration;
+                    const taskDuration = getTaskDuration(p);
+                    if (!taskDuration) return false;
+                    const pEnd = p.startTime + taskDuration;
                     const reqEnd = testTime + duration;
                     return !(reqEnd <= p.startTime || testTime >= pEnd);
                 });
@@ -1025,16 +1230,23 @@
         function shiftUnlockedTasks(insertTime, insertDuration, plannedTasks = state.plannedTasks) {
             const insertEnd = insertTime + insertDuration;
 
+            // Helper to get task duration
+            const getTaskDuration = (p) => {
+                return p.duration || state.tasks.find(t => t.id === p.taskId)?.duration || 0;
+            };
+
             // Find unlocked tasks that conflict
             const conflictingTasks = plannedTasks
                 .map(p => {
-                    const task = state.tasks.find(t => t.id === p.taskId);
-                    if (!task || p.locked) return null;
+                    if (p.locked) return null;
 
-                    const pEnd = p.startTime + task.duration;
+                    const taskDuration = getTaskDuration(p);
+                    if (!taskDuration) return null;
+
+                    const pEnd = p.startTime + taskDuration;
                     const conflicts = !(insertEnd <= p.startTime || insertTime >= pEnd);
 
-                    return conflicts ? { planned: p, task, end: pEnd } : null;
+                    return conflicts ? { planned: p, duration: taskDuration, end: pEnd } : null;
                 })
                 .filter(x => x !== null)
                 .sort((a, b) => a.planned.startTime - b.planned.startTime);
@@ -1043,10 +1255,10 @@
 
             // Shift tasks down
             let currentEnd = insertEnd;
-            conflictingTasks.forEach(({ planned, task }) => {
+            conflictingTasks.forEach(({ planned, duration }) => {
                 if (planned.startTime < currentEnd) {
                     planned.startTime = currentEnd;
-                    currentEnd = planned.startTime + task.duration;
+                    currentEnd = planned.startTime + duration;
                 }
             });
         }
