@@ -627,6 +627,16 @@
     </div>
 
     <script>
+        // Sanitize user-supplied strings before inserting into innerHTML
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
         // Audio Context for generating chirp sounds
         const audioContext = new (window.AudioContext || window.webkitAudioContext)();
 
@@ -701,12 +711,20 @@
             const savedTasks = localStorage.getItem('pomodoroTasks');
             if (savedTasks) {
                 state.tasks = JSON.parse(savedTasks);
-                state.nextTaskId = state.tasks.length > 0 ? Math.max(...state.tasks.map(t => t.id)) + 1 : 1;
             }
 
             const savedPlanned = localStorage.getItem('pomodoroPlanned');
             if (savedPlanned) {
                 state.plannedTasks = JSON.parse(savedPlanned);
+            }
+
+            // Derive nextTaskId from ALL known IDs (both lists) to avoid collisions
+            const allIds = [
+                ...state.tasks.map(t => t.id),
+                ...state.plannedTasks.map(p => p.taskId)
+            ];
+            if (allIds.length > 0) {
+                state.nextTaskId = Math.max(...allIds) + 1;
             }
         }
 
@@ -768,7 +786,7 @@
 
                 taskEl.innerHTML = `
                     <div class="task-info">
-                        <div class="task-name">${task.name}</div>
+                        <div class="task-name">${escapeHtml(task.name)}</div>
                         <div class="task-duration">${durationText}</div>
                     </div>
                 `;
@@ -849,7 +867,7 @@
                 const eventEl = document.createElement('div');
                 eventEl.className = 'calendar-event';
                 eventEl.innerHTML = `
-                    <div class="calendar-event-title">${event.title}</div>
+                    <div class="calendar-event-title">${escapeHtml(event.title)}</div>
                     <div>${formatTime(event.startHour, event.startMinute)} - ${formatTime(event.endHour, event.endMinute)}</div>
                 `;
 
@@ -899,7 +917,7 @@
 
                 taskEl.innerHTML = `
                     <div class="planned-task-header">
-                        <div class="planned-task-name">${task.name}</div>
+                        <div class="planned-task-name">${escapeHtml(task.name)}</div>
                         <div class="task-controls">
                             <button class="task-control-btn lock-btn" title="${planned.locked ? 'Unlock' : 'Lock'}">
                                 ${planned.locked ? '🔒' : '🔓'}
@@ -968,6 +986,7 @@
                 const firstSlot = timeGrid.querySelector('.time-slot-content');
                 if (firstSlot) {
                     firstSlot.appendChild(taskEl);
+                    firstSlot.classList.add('has-task');
                 }
             });
         }
@@ -1301,6 +1320,7 @@
                         name,
                         duration
                     });
+                    form.remove();
                     saveSettings();
                     renderTasks();
                 }
