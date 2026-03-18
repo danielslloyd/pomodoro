@@ -632,6 +632,9 @@
 
         // Sound generation functions
         function playChirp(type, volume) {
+            if (audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
             const oscillator = audioContext.createOscillator();
             const gainNode = audioContext.createGain();
 
@@ -698,7 +701,7 @@
             const savedTasks = localStorage.getItem('pomodoroTasks');
             if (savedTasks) {
                 state.tasks = JSON.parse(savedTasks);
-                state.nextTaskId = Math.max(...state.tasks.map(t => t.id)) + 1;
+                state.nextTaskId = state.tasks.length > 0 ? Math.max(...state.tasks.map(t => t.id)) + 1 : 1;
             }
 
             const savedPlanned = localStorage.getItem('pomodoroPlanned');
@@ -1080,7 +1083,7 @@
             // Handle save
             form.querySelector('.btn-save').addEventListener('click', () => {
                 const name = nameInput.value.trim();
-                const duration = parseInt(form.querySelector('.inline-task-duration').value) || 30;
+                const duration = Math.max(30, Math.round((parseInt(form.querySelector('.inline-task-duration').value) || 30) / 30) * 30);
 
                 if (name) {
                     createPlannedTaskDirectly(name, duration, startTime);
@@ -1253,11 +1256,12 @@
 
             if (conflictingTasks.length === 0) return;
 
-            // Shift tasks down
+            // Shift tasks down, respecting the day's end boundary
+            const maxTime = timeToMinutes(state.settings.endTime, 0);
             let currentEnd = insertEnd;
             conflictingTasks.forEach(({ planned, duration }) => {
                 if (planned.startTime < currentEnd) {
-                    planned.startTime = currentEnd;
+                    planned.startTime = Math.min(currentEnd, maxTime - duration);
                     currentEnd = planned.startTime + duration;
                 }
             });
@@ -1289,7 +1293,7 @@
 
             form.querySelector('.btn-save').addEventListener('click', () => {
                 const name = form.querySelector('#newTaskName').value.trim();
-                const duration = parseInt(form.querySelector('#newTaskDuration').value) || 30;
+                const duration = Math.max(30, Math.round((parseInt(form.querySelector('#newTaskDuration').value) || 30) / 30) * 30);
 
                 if (name) {
                     state.tasks.push({
@@ -1396,13 +1400,19 @@
         updateCurrentDate();
 
         // Update every second
-        setInterval(() => {
+        const tickInterval = setInterval(() => {
             updateCurrentTimeLine();
             checkReminders();
         }, 1000);
 
         // Update date at midnight
-        setInterval(updateCurrentDate, 60000);
+        const dateInterval = setInterval(updateCurrentDate, 60000);
+
+        // Clean up intervals if the page is hidden/unloaded
+        window.addEventListener('beforeunload', () => {
+            clearInterval(tickInterval);
+            clearInterval(dateInterval);
+        });
     </script>
 </body>
 </html>
